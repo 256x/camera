@@ -10,7 +10,8 @@ A minimalist camera app for Android.
 
 ## Features
 
-- Full-screen 4:3 preview, always the highest resolution the device offers
+- Full-screen 4:3 preview, shoots at the highest resolution the device offers by default
+- Resolution selectable in settings (Max / 8MP / 5MP / 2MP)
 - JPEG quality fixed at 95; saved to `DCIM/` as `lc_yyyymmddhhmmss.jpg`
 - Tap to focus, exposure compensation slider
 - Monochrome (preview and saved image), grid, flash (off / auto / on), shutter sound on/off

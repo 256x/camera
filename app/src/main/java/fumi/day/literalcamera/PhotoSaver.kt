@@ -19,7 +19,7 @@ import java.util.Locale
 
 object PhotoSaver {
     const val JPEG_QUALITY = 95
-    private const val RELATIVE_PATH = "DCIM"
+    const val SAVE_DIR = "DCIM"
 
     private fun fileName(): String =
         "lc_" + SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date()) + ".jpg"
@@ -27,7 +27,7 @@ object PhotoSaver {
     private fun newValues(pending: Boolean) = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, fileName())
         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-        put(MediaStore.Images.Media.RELATIVE_PATH, RELATIVE_PATH)
+        put(MediaStore.Images.Media.RELATIVE_PATH, SAVE_DIR)
         if (pending) put(MediaStore.Images.Media.IS_PENDING, 1)
     }
 

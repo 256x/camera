@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                     CameraScreen()
                 } else {
                     Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
-                        Text("カメラ権限が必要", color = Color.White)
+                        Text("Camera permission required", color = Color.White)
                     }
                 }
             }

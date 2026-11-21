@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -89,6 +90,26 @@ import kotlin.math.roundToInt
 
 private val Accent = Color(0xFFFFD54F)
 
+/** 4:3固定の解像度プリセット。size=nullは端末の最大。 */
+private data class ResPreset(val label: String, val size: android.util.Size?)
+
+private val ResPresets = listOf(
+    ResPreset("Max", null),
+    ResPreset("8MP (3264×2448)", android.util.Size(3264, 2448)),
+    ResPreset("5MP (2592×1944)", android.util.Size(2592, 1944)),
+    ResPreset("2MP (1600×1200)", android.util.Size(1600, 1200)),
+)
+
+private fun captureResolutionSelector(preset: ResPreset): ResolutionSelector =
+    ResolutionSelector.Builder()
+        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+        .setResolutionStrategy(
+            preset.size?.let {
+                ResolutionStrategy(it, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+            } ?: ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY
+        )
+        .build()
+
 @Composable
 fun CameraScreen() {
     val context = LocalContext.current
@@ -101,6 +122,9 @@ fun CameraScreen() {
     var flash by remember { mutableIntStateOf(settings.flashMode) }
     var front by remember { mutableStateOf(settings.front) }
 
+    var showInfo by remember { mutableStateOf(false) }
+    var resIndex by remember { mutableIntStateOf(settings.resolution.coerceIn(ResPresets.indices)) }
+
     var camera by remember { mutableStateOf<Camera?>(null) }
     var evIndex by remember { mutableFloatStateOf(0f) }
     var busy by remember { mutableStateOf(false) }
@@ -112,16 +136,11 @@ fun CameraScreen() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
-    val imageCapture = remember {
+    val imageCapture = remember(resIndex) {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             .setJpegQuality(PhotoSaver.JPEG_QUALITY)
-            .setResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
-                    .build()
-            )
+            .setResolutionSelector(captureResolutionSelector(ResPresets[resIndex]))
             .build()
     }
     val scope = rememberCoroutineScope()
@@ -131,7 +150,7 @@ fun CameraScreen() {
     val actionSound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }
 
     // 画面の向きに合わせて撮影写真の回転を更新(UIは縦固定)
-    DisposableEffect(Unit) {
+    DisposableEffect(imageCapture) {
         val listener = object : OrientationEventListener(context) {
             override fun onOrientationChanged(o: Int) {
                 if (o == ORIENTATION_UNKNOWN) return
@@ -144,15 +163,17 @@ fun CameraScreen() {
             }
         }
         listener.enable()
+        onDispose { listener.disable() }
+    }
+    DisposableEffect(Unit) {
         onDispose {
-            listener.disable()
             ioExecutor.shutdown()
             actionSound.release()
         }
     }
 
     // バインド(レンズ切替時に再実行)
-    LaunchedEffect(front) {
+    LaunchedEffect(front, imageCapture) {
         val provider = ProcessCameraProvider.awaitInstance(context)
         val preview = Preview.Builder()
             .setResolutionSelector(
@@ -169,7 +190,7 @@ fun CameraScreen() {
     }
 
     val hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
-    LaunchedEffect(flash, hasFlash) {
+    LaunchedEffect(flash, hasFlash, imageCapture) {
         imageCapture.flashMode = if (hasFlash) flash else ImageCapture.FLASH_MODE_OFF
     }
 
@@ -228,12 +249,12 @@ fun CameraScreen() {
                         PhotoSaver.saveMono(resolver, image)
                         mainExecutor.execute { busy = false }
                     } catch (e: Exception) {
-                        mainExecutor.execute { busy = false; toast(context, "保存失敗: ${e.message}") }
+                        mainExecutor.execute { busy = false; toast(context, "Save failed: ${e.message}") }
                     }
                 }
 
                 override fun onError(e: ImageCaptureException) {
-                    mainExecutor.execute { busy = false; toast(context, "撮影失敗: ${e.message}") }
+                    mainExecutor.execute { busy = false; toast(context, "Capture failed: ${e.message}") }
                 }
             })
         } else {
@@ -244,11 +265,15 @@ fun CameraScreen() {
                     override fun onImageSaved(r: ImageCapture.OutputFileResults) { busy = false }
                     override fun onError(e: ImageCaptureException) {
                         busy = false
-                        toast(context, "撮影失敗: ${e.message}")
+                        toast(context, "Capture failed: ${e.message}")
                     }
                 },
             )
         }
+    }
+
+    if (showInfo) {
+        InfoDialog(context, resIndex, { resIndex = it; settings.resolution = it }) { showInfo = false }
     }
 
     Column(
@@ -266,7 +291,7 @@ fun CameraScreen() {
                         ImageCapture.FLASH_MODE_AUTO -> Icons.Filled.FlashAuto
                         else -> Icons.Filled.FlashOff
                     },
-                    "フラッシュ",
+                    "Flash",
                     flash != ImageCapture.FLASH_MODE_OFF,
                 ) {
                     flash = when (flash) {
@@ -277,9 +302,10 @@ fun CameraScreen() {
                     settings.flashMode = flash
                 }
             }
-            Toggle(if (grid) Icons.Filled.GridOn else Icons.Filled.GridOff, "グリッド", grid) { grid = !grid; settings.grid = grid }
-            Toggle(Icons.Filled.FilterBAndW, "モノクロ", mono) { mono = !mono; settings.mono = mono }
-            Toggle(if (sound) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, "シャッター音", sound) { sound = !sound; settings.shutterSound = sound }
+            Toggle(if (grid) Icons.Filled.GridOn else Icons.Filled.GridOff, "Grid", grid) { grid = !grid; settings.grid = grid }
+            Toggle(Icons.Filled.FilterBAndW, "Monochrome", mono) { mono = !mono; settings.mono = mono }
+            Toggle(if (sound) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, "Shutter sound", sound) { sound = !sound; settings.shutterSound = sound }
+            Toggle(Icons.Filled.Settings, "Settings", true) { showInfo = true }
         }
 
         // プレビュー(4:3)
@@ -363,7 +389,7 @@ fun CameraScreen() {
             )
             Icon(
                 Icons.Filled.Cameraswitch,
-                contentDescription = "カメラ切替",
+                contentDescription = "Switch camera",
                 tint = Color.White,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -382,7 +408,7 @@ private fun Toggle(icon: ImageVector, desc: String, on: Boolean, onClick: () -> 
     Icon(
         icon,
         contentDescription = desc,
-        tint = if (on) Accent else Color.White.copy(alpha = 0.6f),
+        tint = if (on) Color.White else Color.White.copy(alpha = 0.35f),
         modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(10.dp).size(24.dp),
     )
 }
@@ -401,3 +427,34 @@ private suspend fun <T> com.google.common.util.concurrent.ListenableFuture<T>.aw
         }, Runnable::run)
         cont.invokeOnCancellation { cancel(false) }
     }
+
+@Composable
+private fun InfoDialog(context: Context, resIndex: Int, onResolution: (Int) -> Unit, onDismiss: () -> Unit) {
+    val pi = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
+    val version = "${pi.versionName} (${pi.longVersionCode})"
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("OK") }
+        },
+        title = { Text("Literal Camera") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Resolution (4:3)", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                ResPresets.forEachIndexed { i, preset ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onResolution(i) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = i == resIndex, onClick = { onResolution(i) })
+                        Text(preset.label, fontSize = 15.sp)
+                    }
+                }
+                Column(Modifier.padding(top = 4.dp)) {
+                    Text("Version", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                    Text(version, fontSize = 15.sp)
+                }
+            }
+        },
+    )
+}

@@ -27,4 +27,9 @@ class Settings(context: Context) {
     var front: Boolean
         get() = prefs.getBoolean("front", false)
         set(v) = prefs.edit { putBoolean("front", v) }
+
+    /** 解像度プリセットのindex(0=最大) */
+    var resolution: Int
+        get() = prefs.getInt("resolution", 0)
+        set(v) = prefs.edit { putInt("resolution", v) }
 }
