@@ -24,10 +24,6 @@ class Settings(context: Context) {
         get() = prefs.getInt("flash", 2)
         set(v) = prefs.edit { putInt("flash", v) }
 
-    var front: Boolean
-        get() = prefs.getBoolean("front", false)
-        set(v) = prefs.edit { putBoolean("front", v) }
-
     /** 解像度プリセットのindex(0=最大) */
     var resolution: Int
         get() = prefs.getInt("resolution", 0)

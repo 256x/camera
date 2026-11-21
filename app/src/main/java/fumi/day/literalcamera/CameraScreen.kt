@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FilterBAndW
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
@@ -88,8 +87,6 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-private val Accent = Color(0xFFFFD54F)
-
 /** 4:3固定の解像度プリセット。size=nullは端末の最大。 */
 private data class ResPreset(val label: String, val size: android.util.Size?)
 
@@ -120,7 +117,6 @@ fun CameraScreen() {
     var grid by remember { mutableStateOf(settings.grid) }
     var sound by remember { mutableStateOf(settings.shutterSound) }
     var flash by remember { mutableIntStateOf(settings.flashMode) }
-    var front by remember { mutableStateOf(settings.front) }
 
     var showInfo by remember { mutableStateOf(false) }
     var resIndex by remember { mutableIntStateOf(settings.resolution.coerceIn(ResPresets.indices)) }
@@ -173,7 +169,7 @@ fun CameraScreen() {
     }
 
     // バインド(レンズ切替時に再実行)
-    LaunchedEffect(front, imageCapture) {
+    LaunchedEffect(imageCapture) {
         val provider = ProcessCameraProvider.awaitInstance(context)
         val preview = Preview.Builder()
             .setResolutionSelector(
@@ -183,9 +179,8 @@ fun CameraScreen() {
             )
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
-        val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         provider.unbindAll()
-        camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+        camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
         evIndex = 0f
     }
 
@@ -246,7 +241,7 @@ fun CameraScreen() {
             imageCapture.takePicture(ioExecutor, object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                     try {
-                        PhotoSaver.saveMono(resolver, image)
+                        PhotoSaver.saveMono(context, image)
                         mainExecutor.execute { busy = false }
                     } catch (e: Exception) {
                         mainExecutor.execute { busy = false; toast(context, "Save failed: ${e.message}") }
@@ -344,7 +339,7 @@ fun CameraScreen() {
                     Modifier
                         .offset { IntOffset(p.x.roundToInt() - half, p.y.roundToInt() - half) }
                         .size(64.dp)
-                        .border(1.5.dp, Accent, CircleShape),
+                        .border(1.5.dp, Color.White, CircleShape),
                 )
             }
         }
@@ -355,7 +350,7 @@ fun CameraScreen() {
                 val ev = evIndex.roundToInt() * evStep
                 Text(
                     "EV " + (if (ev > 0) "+" else "") + "%.1f".format(ev),
-                    color = if (evIndex.roundToInt() == 0) Color.White.copy(alpha = 0.6f) else Accent,
+                    color = if (evIndex.roundToInt() == 0) Color.White.copy(alpha = 0.6f) else Color.White,
                     fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
@@ -365,8 +360,8 @@ fun CameraScreen() {
                     valueRange = evRange.lower.toFloat()..evRange.upper.toFloat(),
                     steps = (evRange.upper - evRange.lower - 1).coerceAtLeast(0),
                     colors = SliderDefaults.colors(
-                        thumbColor = Accent,
-                        activeTrackColor = Accent,
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White.copy(alpha = 0.7f),
                         inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                         activeTickColor = Color.Transparent,
                         inactiveTickColor = Color.Transparent,
@@ -386,18 +381,6 @@ fun CameraScreen() {
                     .clip(CircleShape)
                     .background(if (busy) Color.Gray else Color.White)
                     .clickable(enabled = !busy) { shoot() },
-            )
-            Icon(
-                Icons.Filled.Cameraswitch,
-                contentDescription = "Switch camera",
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 24.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable { front = !front; settings.front = front }
-                    .padding(8.dp),
             )
         }
     }

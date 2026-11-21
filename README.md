@@ -15,7 +15,6 @@ A minimalist camera app for Android.
 - JPEG quality fixed at 95; saved to `DCIM/` as `lc_yyyymmddhhmmss.jpg`
 - Tap to focus, exposure compensation slider
 - Monochrome (preview and saved image), grid, flash (off / auto / on), shutter sound on/off
-- Front / rear camera switch
 - Shutter feedback animation, so it is visible even with the sound off
 - No video, no timer, no HDR, no filters, no cloud, no tracking.
 
