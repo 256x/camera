@@ -1,0 +1,403 @@
+package fumi.day.literalcamera
+
+import android.content.Context
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.media.MediaActionSound
+import android.view.OrientationEventListener
+import android.view.Surface
+import android.view.View
+import android.widget.Toast
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.FilterBAndW
+import androidx.compose.material.icons.filled.FlashAuto
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+private val Accent = Color(0xFFFFD54F)
+
+@Composable
+fun CameraScreen() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val settings = remember { Settings(context) }
+
+    var mono by remember { mutableStateOf(settings.mono) }
+    var grid by remember { mutableStateOf(settings.grid) }
+    var sound by remember { mutableStateOf(settings.shutterSound) }
+    var flash by remember { mutableIntStateOf(settings.flashMode) }
+    var front by remember { mutableStateOf(settings.front) }
+
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var evIndex by remember { mutableFloatStateOf(0f) }
+    var busy by remember { mutableStateOf(false) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setJpegQuality(PhotoSaver.JPEG_QUALITY)
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .build()
+            )
+            .build()
+    }
+    val scope = rememberCoroutineScope()
+    val shutterScale = remember { Animatable(1f) }
+    val ioExecutor = remember { Executors.newSingleThreadExecutor() }
+    val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
+    val actionSound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }
+
+    // 画面の向きに合わせて撮影写真の回転を更新(UIは縦固定)
+    DisposableEffect(Unit) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == ORIENTATION_UNKNOWN) return
+                imageCapture.targetRotation = when (o) {
+                    in 45..134 -> Surface.ROTATION_270
+                    in 135..224 -> Surface.ROTATION_180
+                    in 225..314 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+            }
+        }
+        listener.enable()
+        onDispose {
+            listener.disable()
+            ioExecutor.shutdown()
+            actionSound.release()
+        }
+    }
+
+    // バインド(レンズ切替時に再実行)
+    LaunchedEffect(front) {
+        val provider = ProcessCameraProvider.awaitInstance(context)
+        val preview = Preview.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .build()
+            )
+            .build()
+            .also { it.surfaceProvider = previewView.surfaceProvider }
+        val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        provider.unbindAll()
+        camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+        evIndex = 0f
+    }
+
+    val hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
+    LaunchedEffect(flash, hasFlash) {
+        imageCapture.flashMode = if (hasFlash) flash else ImageCapture.FLASH_MODE_OFF
+    }
+
+    // モノクロはプレビューにもグレースケールを掛ける
+    LaunchedEffect(mono) {
+        val paint = if (mono) {
+            Paint().apply {
+                colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            }
+        } else null
+        previewView.setLayerType(if (mono) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, paint)
+    }
+
+    // EV適用: カメラ起動前や他操作で取りこぼしても、値が変わる/カメラが準備できるたびに再適用+リトライ
+    val evInt = evIndex.roundToInt()
+    LaunchedEffect(camera, evInt) {
+        val cam = camera ?: return@LaunchedEffect
+        repeat(5) {
+            val ok = try {
+                cam.cameraControl.setExposureCompensationIndex(evInt).await()
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (ok) return@LaunchedEffect
+            kotlinx.coroutines.delay(300)
+        }
+    }
+
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            kotlinx.coroutines.delay(1200)
+            focusPoint = null
+        }
+    }
+
+    val evRange = camera?.cameraInfo?.exposureState?.exposureCompensationRange
+    val evStep = camera?.cameraInfo?.exposureState?.exposureCompensationStep?.toFloat() ?: 0f
+
+    fun shoot() {
+        if (busy) return
+        busy = true
+        // 撮影フィードバック: プレビューが一瞬縮んで戻る(音OFFでも視覚で分かる)
+        scope.launch {
+            shutterScale.animateTo(0.95f, tween(70))
+            shutterScale.animateTo(1f, tween(120))
+        }
+        if (sound) actionSound.play(MediaActionSound.SHUTTER_CLICK)
+        val resolver = context.contentResolver
+        if (mono) {
+            imageCapture.takePicture(ioExecutor, object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    try {
+                        PhotoSaver.saveMono(resolver, image)
+                        mainExecutor.execute { busy = false }
+                    } catch (e: Exception) {
+                        mainExecutor.execute { busy = false; toast(context, "保存失敗: ${e.message}") }
+                    }
+                }
+
+                override fun onError(e: ImageCaptureException) {
+                    mainExecutor.execute { busy = false; toast(context, "撮影失敗: ${e.message}") }
+                }
+            })
+        } else {
+            imageCapture.takePicture(
+                PhotoSaver.colorOutput(resolver),
+                mainExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(r: ImageCapture.OutputFileResults) { busy = false }
+                    override fun onError(e: ImageCaptureException) {
+                        busy = false
+                        toast(context, "撮影失敗: ${e.message}")
+                    }
+                },
+            )
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding(),
+    ) {
+        // 上部: トグル群
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            if (hasFlash) {
+                Toggle(
+                    when (flash) {
+                        ImageCapture.FLASH_MODE_ON -> Icons.Filled.FlashOn
+                        ImageCapture.FLASH_MODE_AUTO -> Icons.Filled.FlashAuto
+                        else -> Icons.Filled.FlashOff
+                    },
+                    "フラッシュ",
+                    flash != ImageCapture.FLASH_MODE_OFF,
+                ) {
+                    flash = when (flash) {
+                        ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
+                        ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+                        else -> ImageCapture.FLASH_MODE_OFF
+                    }
+                    settings.flashMode = flash
+                }
+            }
+            Toggle(if (grid) Icons.Filled.GridOn else Icons.Filled.GridOff, "グリッド", grid) { grid = !grid; settings.grid = grid }
+            Toggle(Icons.Filled.FilterBAndW, "モノクロ", mono) { mono = !mono; settings.mono = mono }
+            Toggle(if (sound) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, "シャッター音", sound) { sound = !sound; settings.shutterSound = sound }
+        }
+
+        // プレビュー(4:3)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(3f / 4f)
+                .graphicsLayer { scaleX = shutterScale.value; scaleY = shutterScale.value },
+        ) {
+            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+            if (grid) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val c = Color.White.copy(alpha = 0.5f)
+                    for (i in 1..2) {
+                        val x = size.width * i / 3
+                        val y = size.height * i / 3
+                        drawLine(c, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                        drawLine(c, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                    }
+                }
+            }
+            // タップフォーカス
+            Box(
+                Modifier.fillMaxSize().pointerInput(camera) {
+                    detectTapGestures { pos ->
+                        val cam = camera ?: return@detectTapGestures
+                        val point = previewView.meteringPointFactory.createPoint(pos.x, pos.y)
+                        cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+                        focusPoint = pos
+                    }
+                },
+            )
+            focusPoint?.let { p ->
+                val half = with(LocalDensity.current) { 32.dp.roundToPx() }
+                Box(
+                    Modifier
+                        .offset { IntOffset(p.x.roundToInt() - half, p.y.roundToInt() - half) }
+                        .size(64.dp)
+                        .border(1.5.dp, Accent, CircleShape),
+                )
+            }
+        }
+
+        // 露出補正
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
+            if (evRange != null && evRange.upper > evRange.lower) {
+                val ev = evIndex.roundToInt() * evStep
+                Text(
+                    "EV " + (if (ev > 0) "+" else "") + "%.1f".format(ev),
+                    color = if (evIndex.roundToInt() == 0) Color.White.copy(alpha = 0.6f) else Accent,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+                Slider(
+                    value = evIndex,
+                    onValueChange = { evIndex = it },
+                    valueRange = evRange.lower.toFloat()..evRange.upper.toFloat(),
+                    steps = (evRange.upper - evRange.lower - 1).coerceAtLeast(0),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Accent,
+                        activeTrackColor = Accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                        activeTickColor = Color.Transparent,
+                        inactiveTickColor = Color.Transparent,
+                    ),
+                )
+            }
+        }
+
+        // シャッター+レンズ切替
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(76.dp)
+                    .border(4.dp, Color.White, CircleShape)
+                    .padding(7.dp)
+                    .clip(CircleShape)
+                    .background(if (busy) Color.Gray else Color.White)
+                    .clickable(enabled = !busy) { shoot() },
+            )
+            Icon(
+                Icons.Filled.Cameraswitch,
+                contentDescription = "カメラ切替",
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 24.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable { front = !front; settings.front = front }
+                    .padding(8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Toggle(icon: ImageVector, desc: String, on: Boolean, onClick: () -> Unit) {
+    Icon(
+        icon,
+        contentDescription = desc,
+        tint = if (on) Accent else Color.White.copy(alpha = 0.6f),
+        modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(10.dp).size(24.dp),
+    )
+}
+
+private fun toast(context: Context, msg: String) =
+    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+private suspend fun <T> com.google.common.util.concurrent.ListenableFuture<T>.await(): T =
+    kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        addListener({
+            try {
+                cont.resumeWith(Result.success(get()))
+            } catch (e: Exception) {
+                cont.resumeWith(Result.failure(e.cause ?: e))
+            }
+        }, Runnable::run)
+        cont.invokeOnCancellation { cancel(false) }
+    }
