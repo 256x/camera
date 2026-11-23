@@ -28,4 +28,9 @@ class Settings(context: Context) {
     var resolution: Int
         get() = prefs.getInt("resolution", 0)
         set(v) = prefs.edit { putInt("resolution", v) }
+
+    /** 最後に撮った写真のURI(再起動後もサムネを出すため)。 */
+    var lastPhoto: String?
+        get() = prefs.getString("lastPhoto", null)
+        set(v) = prefs.edit { putString("lastPhoto", v) }
 }

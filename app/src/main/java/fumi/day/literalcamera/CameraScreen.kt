@@ -27,6 +27,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Image
+import android.util.Size
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -228,6 +238,17 @@ fun CameraScreen() {
     val evRange = camera?.cameraInfo?.exposureState?.exposureCompensationRange
     val evStep = camera?.cameraInfo?.exposureState?.exposureCompensationStep?.toFloat() ?: 0f
 
+    // 最後に撮った1枚(再起動後も保持)。自アプリが作成したURIなので読み取り権限なしでサムネを取れる。
+    var lastUri by remember { mutableStateOf(settings.lastPhoto?.let(Uri::parse)) }
+    val lastThumb by produceState<ImageBitmap?>(null, lastUri) {
+        val uri = lastUri
+        value = if (uri == null) null else withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.loadThumbnail(uri, Size(192, 192), null).asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
     fun shoot() {
         if (busy) return
         busy = true
@@ -242,8 +263,8 @@ fun CameraScreen() {
             imageCapture.takePicture(ioExecutor, object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                     try {
-                        PhotoSaver.saveMono(context, image)
-                        mainExecutor.execute { busy = false }
+                        val saved = PhotoSaver.saveMono(context, image)
+                        mainExecutor.execute { lastUri = saved; settings.lastPhoto = saved.toString(); busy = false }
                     } catch (e: Exception) {
                         mainExecutor.execute { busy = false; toast(context, "Save failed: ${e.message}") }
                     }
@@ -258,7 +279,7 @@ fun CameraScreen() {
                 PhotoSaver.colorOutput(resolver),
                 mainExecutor,
                 object : ImageCapture.OnImageSavedCallback {
-                    override fun onImageSaved(r: ImageCapture.OutputFileResults) { busy = false }
+                    override fun onImageSaved(r: ImageCapture.OutputFileResults) { lastUri = r.savedUri; settings.lastPhoto = r.savedUri?.toString(); busy = false }
                     override fun onError(e: ImageCaptureException) {
                         busy = false
                         toast(context, "Capture failed: ${e.message}")
@@ -388,18 +409,33 @@ fun CameraScreen() {
                 context.packageManager.getLaunchIntentForPackage(GALLERY_PACKAGE)
             }
             if (galleryIntent != null) {
-                Icon(
-                    Icons.Filled.PhotoLibrary,
-                    contentDescription = "Open gallery",
-                    tint = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 40.dp)
-                        .clip(CircleShape)
-                        .clickable { context.startActivity(galleryIntent) }
-                        .padding(10.dp)
-                        .size(28.dp),
-                )
+                val open = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 40.dp)
+                val thumb = lastThumb
+                if (thumb != null) {
+                    Image(
+                        thumb,
+                        contentDescription = "Open gallery",
+                        contentScale = ContentScale.Crop,
+                        modifier = open
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .clickable { context.startActivity(galleryIntent) },
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.PhotoLibrary,
+                        contentDescription = "Open gallery",
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = open
+                            .clip(CircleShape)
+                            .clickable { context.startActivity(galleryIntent) }
+                            .padding(10.dp)
+                            .size(28.dp),
+                    )
+                }
             }
         }
     }
