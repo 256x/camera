@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GridOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
@@ -382,6 +383,24 @@ fun CameraScreen() {
                     .background(if (busy) Color.Gray else Color.White)
                     .clickable(enabled = !busy) { shoot() },
             )
+            // 兄弟アプリ LiteralGallery を開く(最新の写真が先頭に出る)。未インストールなら非表示。
+            val galleryIntent = remember {
+                context.packageManager.getLaunchIntentForPackage(GALLERY_PACKAGE)
+            }
+            if (galleryIntent != null) {
+                Icon(
+                    Icons.Filled.PhotoLibrary,
+                    contentDescription = "Open gallery",
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 40.dp)
+                        .clip(CircleShape)
+                        .clickable { context.startActivity(galleryIntent) }
+                        .padding(10.dp)
+                        .size(28.dp),
+                )
+            }
         }
     }
 }
@@ -395,6 +414,8 @@ private fun Toggle(icon: ImageVector, desc: String, on: Boolean, onClick: () -> 
         modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(10.dp).size(24.dp),
     )
 }
+
+private const val GALLERY_PACKAGE = "fumi.day.literalgallery"
 
 private fun toast(context: Context, msg: String) =
     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
