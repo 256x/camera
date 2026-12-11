@@ -5,7 +5,7 @@ Shoot. Nothing to configure.
 A minimalist camera app for Android.
 
 <p>
-  <img src="https://img.shields.io/badge/Android-10%2B-blue">&nbsp;<img src="https://img.shields.io/badge/license-MIT-lightgrey">
+  <img src="https://img.shields.io/badge/android-10%2B-blue">&nbsp;<img src="https://img.shields.io/badge/license-mit-lightgrey">
 </p>
 
 ## Features
