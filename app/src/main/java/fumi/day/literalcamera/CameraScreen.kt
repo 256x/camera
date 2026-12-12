@@ -5,7 +5,10 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.media.MediaActionSound
-import android.view.OrientationEventListener
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.view.Surface
 import android.view.View
 import android.widget.Toast
@@ -156,21 +159,37 @@ fun CameraScreen() {
     val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
     val actionSound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }
 
-    // 画面の向きに合わせて撮影写真の回転を更新(UIは縦固定)
+    // 重力センサーから撮影写真の回転を更新(UIは縦固定)。
+    // OrientationEventListenerは端末を下向きに傾けるとUNKNOWNを返し直前値に固定されるため、
+    // 重力のX/Y成分から直接判定する。境界付近のばたつきはヒステリシスで抑える。
     DisposableEffect(imageCapture) {
-        val listener = object : OrientationEventListener(context) {
-            override fun onOrientationChanged(o: Int) {
-                if (o == ORIENTATION_UNKNOWN) return
-                imageCapture.targetRotation = when (o) {
-                    in 45..134 -> Surface.ROTATION_270
-                    in 135..224 -> Surface.ROTATION_180
-                    in 225..314 -> Surface.ROTATION_90
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        // 現在の向き(端末の回転角 0/90/180/270)
+        var current = 0
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                val x = e.values[0]
+                val y = e.values[1]
+                // ほぼ水平(X/Yが小さい)は向きが決まらないので無視
+                if (x * x + y * y < 2.25f) return
+                val angle = Math.toDegrees(kotlin.math.atan2(-y.toDouble(), -x.toDouble()))
+                val o = ((90 - angle.roundToInt()) % 360 + 360) % 360
+                val d = (o - current + 540) % 360 - 180
+                if (kotlin.math.abs(d) < 60) return
+                current = ((o + 45) / 90 % 4) * 90
+                imageCapture.targetRotation = when (current) {
+                    90 -> Surface.ROTATION_270
+                    180 -> Surface.ROTATION_180
+                    270 -> Surface.ROTATION_90
                     else -> Surface.ROTATION_0
                 }
             }
+            override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         }
-        listener.enable()
-        onDispose { listener.disable() }
+        if (sensor != null) sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+        onDispose { sm.unregisterListener(listener) }
     }
     DisposableEffect(Unit) {
         onDispose {
