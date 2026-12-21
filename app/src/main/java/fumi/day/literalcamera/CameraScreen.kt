@@ -174,7 +174,7 @@ fun CameraScreen() {
                 val y = e.values[1]
                 // ほぼ水平(X/Yが小さい)は向きが決まらないので無視
                 if (x * x + y * y < 2.25f) return
-                val angle = Math.toDegrees(kotlin.math.atan2(-y.toDouble(), -x.toDouble()))
+                val angle = Math.toDegrees(kotlin.math.atan2(y.toDouble(), -x.toDouble()))
                 val o = ((90 - angle.roundToInt()) % 360 + 360) % 360
                 val d = (o - current + 540) % 360 - 180
                 if (kotlin.math.abs(d) < 60) return
