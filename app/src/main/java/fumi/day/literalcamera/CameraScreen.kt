@@ -66,6 +66,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -156,6 +157,10 @@ fun CameraScreen() {
     val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
     val actionSound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }
 
+    // アイコンの回転角。撮影写真の向きと同じ判定を画面に表示する
+    var iconAngle by remember { mutableFloatStateOf(0f) }
+    val iconRotation by animateFloatAsState(iconAngle, tween(200), label = "iconRotation")
+
     // 画面の向きに合わせて撮影写真の回転を更新(UIは縦固定)
     DisposableEffect(imageCapture) {
         val listener = object : OrientationEventListener(context) {
@@ -167,6 +172,14 @@ fun CameraScreen() {
                     in 225..314 -> Surface.ROTATION_90
                     else -> Surface.ROTATION_0
                 }
+                val target = when (imageCapture.targetRotation) {
+                    Surface.ROTATION_270 -> -90f
+                    Surface.ROTATION_180 -> 180f
+                    Surface.ROTATION_90 -> 90f
+                    else -> 0f
+                }
+                // 近い方向へ回す
+                iconAngle += ((target - iconAngle) % 360f + 540f) % 360f - 180f
             }
         }
         listener.enable()
@@ -310,6 +323,7 @@ fun CameraScreen() {
                     },
                     "Flash",
                     flash != ImageCapture.FLASH_MODE_OFF,
+                    iconRotation,
                 ) {
                     flash = when (flash) {
                         ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
@@ -319,10 +333,10 @@ fun CameraScreen() {
                     settings.flashMode = flash
                 }
             }
-            Toggle(if (grid) Icons.Filled.GridOn else Icons.Filled.GridOff, "Grid", grid) { grid = !grid; settings.grid = grid }
-            Toggle(Icons.Filled.FilterBAndW, "Monochrome", mono) { mono = !mono; settings.mono = mono }
-            Toggle(if (sound) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, "Shutter sound", sound) { sound = !sound; settings.shutterSound = sound }
-            Toggle(Icons.Filled.Settings, "Settings", true) { showInfo = true }
+            Toggle(if (grid) Icons.Filled.GridOn else Icons.Filled.GridOff, "Grid", grid, iconRotation) { grid = !grid; settings.grid = grid }
+            Toggle(Icons.Filled.FilterBAndW, "Monochrome", mono, iconRotation) { mono = !mono; settings.mono = mono }
+            Toggle(if (sound) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, "Shutter sound", sound, iconRotation) { sound = !sound; settings.shutterSound = sound }
+            Toggle(Icons.Filled.Settings, "Settings", true, iconRotation) { showInfo = true }
         }
 
         // プレビュー(4:3)
@@ -412,6 +426,7 @@ fun CameraScreen() {
                 val open = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 40.dp)
+                    .graphicsLayer { rotationZ = iconRotation }
                 val thumb = lastThumb
                 if (thumb != null) {
                     Image(
@@ -442,12 +457,13 @@ fun CameraScreen() {
 }
 
 @Composable
-private fun Toggle(icon: ImageVector, desc: String, on: Boolean, onClick: () -> Unit) {
+private fun Toggle(icon: ImageVector, desc: String, on: Boolean, rotation: Float, onClick: () -> Unit) {
     Icon(
         icon,
         contentDescription = desc,
         tint = if (on) Color.White else Color.White.copy(alpha = 0.35f),
-        modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(10.dp).size(24.dp),
+        modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(10.dp).size(24.dp)
+            .graphicsLayer { rotationZ = rotation },
     )
 }
 

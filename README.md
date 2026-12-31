@@ -16,6 +16,7 @@ A minimalist camera app for Android.
 - Tap to focus, exposure compensation slider
 - Monochrome (preview and saved image), grid, flash (off / auto / on), shutter sound on/off
 - Shutter feedback animation, so it is visible even with the sound off
+- Icons turn with the phone, showing how the shot will be oriented
 - No video, no timer, no HDR, no filters, no cloud, no tracking.
 
 ## Works with Literal Gallery
